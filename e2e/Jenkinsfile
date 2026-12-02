@@ -1,0 +1,45 @@
+pipeline {
+    agent any
+    options {
+        // the fixed port below allows one run at a time
+        disableConcurrentBuilds()
+    }
+    environment {
+        DOCKERHUB = credentials('dockerhub')
+        PORT = '8085'
+    }
+    stages {
+        stage('Run containers') {
+            steps {
+                // leftovers from a run that was interrupted before cleanup
+                sh 'docker rm -f e2e-nginx e2e-flask || true; docker network rm e2e || true'
+                sh 'docker network create e2e'
+                // no -p: Flask is reachable only through Nginx
+                sh 'docker run -d --pull always --name e2e-flask --network e2e --network-alias flask -v /var/run/docker.sock:/var/run/docker.sock $DOCKERHUB_USR/flask-containers:latest'
+                // 127.0.0.1: reachable from the Jenkins host only, not from the network
+                sh 'docker run -d --pull always --name e2e-nginx --network e2e -p 127.0.0.1:$PORT:80 $DOCKERHUB_USR/nginx-proxy:latest'
+            }
+        }
+        stage('Verify') {
+            steps {
+                // Jenkins is itself a container, so "localhost" is reached through the host network
+                sh '''
+                    body=$(docker run --rm --network host curlimages/curl -fsS --retry 15 --retry-delay 1 --retry-all-errors -H "X-Real-IP: 6.6.6.6" http://127.0.0.1:$PORT/)
+                    echo "$body"
+                    echo "$body" | grep -q '"name":"e2e-nginx"'
+                    echo "$body" | grep -q '"source_ip":"[0-9a-f]'
+                    # the fake header sent above must have been overwritten by Nginx
+                    ! echo "$body" | grep -q '6.6.6.6'
+                '''
+            }
+        }
+    }
+    post {
+        failure {
+            sh 'docker logs e2e-flask || true; docker logs e2e-nginx || true'
+        }
+        always {
+            sh 'docker rm -f e2e-nginx e2e-flask || true; docker network rm e2e || true'
+        }
+    }
+}

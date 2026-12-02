@@ -1,0 +1,34 @@
+pipeline {
+    agent any
+    environment {
+        DOCKERHUB = credentials('dockerhub')
+        IMAGE = "${DOCKERHUB_USR}/nginx-proxy"
+        // keeps the registry login inside this build's workspace
+        DOCKER_CONFIG = "${WORKSPACE}/.docker"
+    }
+    stages {
+        stage('Build') {
+            steps {
+                sh 'docker build -t $IMAGE:$BUILD_NUMBER -t $IMAGE:latest nginx'
+            }
+        }
+        stage('Test') {
+            steps {
+                // "flask" only resolves at run time, so fake it for the syntax check
+                sh 'docker run --rm --add-host flask:127.0.0.1 $IMAGE:$BUILD_NUMBER nginx -t'
+            }
+        }
+        stage('Push') {
+            steps {
+                sh 'echo "$DOCKERHUB_PSW" | docker login -u "$DOCKERHUB_USR" --password-stdin'
+                sh 'docker push $IMAGE:$BUILD_NUMBER'
+                sh 'docker push $IMAGE:latest'
+            }
+        }
+    }
+    post {
+        always {
+            sh 'docker logout'
+        }
+    }
+}
