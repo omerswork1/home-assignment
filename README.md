@@ -35,6 +35,27 @@ answer lists the containers and that Nginx overwrote a fake `X-Real-IP` header w
 The images are pushed to `<your Docker Hub user>/flask-containers` and `.../nginx-proxy`.
 The Kubernetes manifests use `omersal123/...`.
 
+### See the app in a browser
+
+The pipeline removes its containers after the test. To keep them running:
+
+```powershell
+docker network create web
+docker run -d --name flask --network web -v /var/run/docker.sock:/var/run/docker.sock omersal123/flask-containers:latest
+docker run -d --name web-nginx --network web -p 127.0.0.1:8086:80 omersal123/nginx-proxy:latest
+```
+
+Open http://localhost:8086 to get the running containers and your source IP as JSON. Flask listens on
+port 5000 inside the network and is not published. The container must be named `flask`, because Nginx
+forwards to `http://flask:5000`.
+
+Remove them:
+
+```powershell
+docker rm -f web-nginx flask
+docker network rm web
+```
+
 ## Part 2: Kubernetes and KEDA
 
 Requirements: `kubectl`, `helm`, and the cluster. Create it in Docker Desktop by enabling Kubernetes
@@ -92,5 +113,6 @@ This is a local lab, not a production setup.
 - **The `tasks` queue is a classic queue on `rabbitmq-0`.** The cluster shares access to it, but its
   messages are not replicated. A quorum queue would be the production choice.
 - **RabbitMQ keeps at least 2 pods:** after growing to 3 members, 2 must be running to keep a majority.
-- Scale-down waits 60 seconds instead of the default 300, to keep the demo short.
+- Scale-down waits 60 seconds for the app and 15 for RabbitMQ, instead of the default 300, to keep the
+  demo short. Production values would be higher, to avoid pods being removed and recreated repeatedly.
 - `latest` image tags are used by the test job and the manifests.
