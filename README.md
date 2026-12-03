@@ -3,6 +3,8 @@
 Local Jenkins builds a Flask app and an Nginx reverse proxy, pushes both to Docker Hub and tests them
 together. A local Kubernetes cluster runs them with RabbitMQ, and KEDA scales the app and the queue.
 
+Diagrams of how the parts connect are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 | Path | Content |
 |---|---|
 | `jobs.groovy` | Job DSL script that creates the three pipeline jobs |
