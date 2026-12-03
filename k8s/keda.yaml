@@ -1,0 +1,57 @@
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq
+spec:
+  secretTargetRef:
+    - parameter: host
+      name: rabbitmq
+      key: uri
+---
+# Application: one pod per 10 waiting messages
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: flask
+spec:
+  scaleTargetRef:
+    name: flask
+  minReplicaCount: 1
+  maxReplicaCount: 5
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          # default is 300s; shortened so scale-down is visible in a demo
+          stabilizationWindowSeconds: 60
+  triggers:
+    - type: rabbitmq
+      metadata:
+        queueName: tasks
+        mode: QueueLength
+        value: "10"
+      authenticationRef:
+        name: rabbitmq
+---
+# Queue: scales on CPU. Minimum 2, because a cluster of 3 needs 2 members alive to keep a majority.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: rabbitmq
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: rabbitmq
+  minReplicaCount: 2
+  maxReplicaCount: 3
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 60
+  triggers:
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: "70"

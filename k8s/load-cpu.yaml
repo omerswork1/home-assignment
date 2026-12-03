@@ -1,0 +1,18 @@
+# Keeps RabbitMQ busy for 3 minutes on a throwaway queue, so RabbitMQ scales up on CPU
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: load-cpu
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: perf-test
+          image: pivotalrabbitmq/perf-test:latest
+          args: ["--uri", "$(AMQP_URI)", "--queue", "stress", "--auto-delete", "true",
+                 "--producers", "4", "--consumers", "4", "--time", "180"]
+          env:
+            - name: AMQP_URI
+              valueFrom: {secretKeyRef: {name: rabbitmq, key: uri}}

@@ -1,0 +1,71 @@
+# Pods have no Docker socket, so the app answers 503 on "/" here. That is why the probes are TCP only.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flask
+spec:
+  # No "replicas": KEDA owns the count
+  selector:
+    matchLabels:
+      app: flask
+  template:
+    metadata:
+      labels:
+        app: flask
+    spec:
+      containers:
+        - name: flask
+          image: omersal123/flask-containers:latest
+          ports:
+            - containerPort: 5000
+          readinessProbe:
+            tcpSocket: {port: 5000}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+---
+# The name "flask" matters: nginx/default.conf forwards to http://flask:5000
+apiVersion: v1
+kind: Service
+metadata:
+  name: flask
+spec:
+  selector:
+    app: flask
+  ports:
+    - port: 5000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+        - name: nginx
+          image: omersal123/nginx-proxy:latest
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            tcpSocket: {port: 80}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx
+spec:
+  selector:
+    app: nginx
+  ports:
+    - port: 80

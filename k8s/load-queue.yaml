@@ -1,0 +1,18 @@
+# Puts 100 messages in "tasks" and nobody consumes them, so the app scales up
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: load-queue
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: perf-test
+          image: pivotalrabbitmq/perf-test:latest
+          args: ["--uri", "$(AMQP_URI)", "--queue", "tasks", "--predeclared",
+                 "--producers", "1", "--consumers", "0", "--pmessages", "100", "--flag", "persistent"]
+          env:
+            - name: AMQP_URI
+              valueFrom: {secretKeyRef: {name: rabbitmq, key: uri}}

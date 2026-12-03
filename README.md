@@ -1,0 +1,96 @@
+# DevOps home assignment
+
+Local Jenkins builds a Flask app and an Nginx reverse proxy, pushes both to Docker Hub and tests them
+together. A local Kubernetes cluster runs them with RabbitMQ, and KEDA scales the app and the queue.
+
+| Path | Content |
+|---|---|
+| `jobs.groovy` | Job DSL script that creates the three pipeline jobs |
+| `jenkins/` | Jenkins in Docker (image and compose file) |
+| `app/` | Flask app that lists the running containers, its test and Jenkinsfile |
+| `nginx/` | Nginx proxy that sets the source IP headers, and its Jenkinsfile |
+| `e2e/` | Pipeline that runs both containers and verifies a request |
+| `k8s/` | Kubernetes manifests, deploy script and load generators |
+
+## Part 1: Jenkins
+
+Requirements: Docker Desktop and a Docker Hub account.
+
+```powershell
+cd jenkins
+docker compose up -d --build
+docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
+```
+
+1. Open http://localhost:8083, finish the setup wizard.
+2. Add a *Username with password* credential with ID `dockerhub` (Docker Hub user and a Read & Write token).
+3. In *Manage Jenkins > Security*, turn off script security for Job DSL scripts.
+4. Create a freestyle job with this repository (branch `*/main`) and the build step
+   *Process Job DSLs* on `jobs.groovy`. Run it once.
+5. Run `flask-app`, then `nginx-proxy`, then `integration-test`.
+
+`integration-test` publishes only Nginx, on `127.0.0.1:8085` of the Jenkins machine. It checks that the
+answer lists the containers and that Nginx overwrote a fake `X-Real-IP` header with the real source IP.
+
+The images are pushed to `<your Docker Hub user>/flask-containers` and `.../nginx-proxy`.
+The Kubernetes manifests use `omersal123/...`.
+
+## Part 2: Kubernetes and KEDA
+
+Requirements: `kubectl`, `helm`, and the cluster. Create it in Docker Desktop by enabling Kubernetes
+in the settings and choosing the **kind** cluster type (3 nodes were used here). Its context is `docker-desktop`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File k8s\deploy.ps1
+```
+
+This installs metrics-server and KEDA, then deploys Flask, Nginx and a RabbitMQ cluster into the
+namespace `demo`.
+
+| Target | KEDA trigger | Pods |
+|---|---|---|
+| `flask` (application) | length of the `tasks` queue, 10 messages per pod | 1 to 5 |
+| `rabbitmq` (queue) | CPU above 70% of the request | 2 to 3 |
+
+### See it scale
+
+Watch in one terminal:
+
+```powershell
+kubectl --context docker-desktop -n demo get hpa -w
+```
+
+Application, in a second terminal:
+
+```powershell
+# up: puts 100 messages in the queue
+kubectl --context docker-desktop -n demo replace --force -f k8s\load-queue.yaml
+# down: empties the queue (takes about 1 to 2 minutes)
+kubectl --context docker-desktop -n demo exec rabbitmq-0 -- rabbitmqctl purge_queue tasks
+```
+
+Queue:
+
+```powershell
+# up during the 3 minutes of load, down a few minutes after it ends
+kubectl --context docker-desktop -n demo replace --force -f k8s\load-cpu.yaml
+```
+
+Remove everything: `kubectl --context docker-desktop delete namespace demo`
+
+## Design notes and limits
+
+This is a local lab, not a production setup.
+
+- **Docker socket:** Jenkins and the Flask container mount `/var/run/docker.sock` and run as root. That
+  gives full control of the host.
+- **Job DSL script security is off**, so anyone who can change `jobs.groovy` can run code in Jenkins.
+- **The app in Kubernetes answers 503 on `/`.** Pods there have no Docker engine to query, so the
+  probes only check the TCP port.
+- **The app does not consume messages.** The queue length is the scaling signal, and the demo empties the
+  queue by purging it.
+- **The `tasks` queue is a classic queue on `rabbitmq-0`.** The cluster shares access to it, but its
+  messages are not replicated. A quorum queue would be the production choice.
+- **RabbitMQ keeps at least 2 pods:** after growing to 3 members, 2 must be running to keep a majority.
+- Scale-down waits 60 seconds instead of the default 300, to keep the demo short.
+- `latest` image tags are used by the test job and the manifests.
