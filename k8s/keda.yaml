@@ -23,7 +23,7 @@ spec:
       behavior:
         scaleDown:
           # default is 300s; shortened so scale-down is visible in a demo
-          stabilizationWindowSeconds: 60
+          stabilizationWindowSeconds: 15
   triggers:
     - type: rabbitmq
       metadata:

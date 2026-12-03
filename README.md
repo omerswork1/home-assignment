@@ -86,7 +86,7 @@ Application, in a second terminal:
 ```powershell
 # up: puts 100 messages in the queue
 kubectl --context docker-desktop -n demo replace --force -f k8s\load-queue.yaml
-# down: empties the queue (takes about 1 to 2 minutes)
+# down: empties the queue (takes under a minute)
 kubectl --context docker-desktop -n demo exec rabbitmq-0 -- rabbitmqctl purge_queue tasks
 ```
 
@@ -113,6 +113,6 @@ This is a local lab, not a production setup.
 - **The `tasks` queue is a classic queue on `rabbitmq-0`.** The cluster shares access to it, but its
   messages are not replicated. A quorum queue would be the production choice.
 - **RabbitMQ keeps at least 2 pods:** after growing to 3 members, 2 must be running to keep a majority.
-- Scale-down waits 60 seconds for the app and 15 for RabbitMQ, instead of the default 300, to keep the
+- Scale-down waits 15 seconds instead of the default 300, to keep the
   demo short. Production values would be higher, to avoid pods being removed and recreated repeatedly.
 - `latest` image tags are used by the test job and the manifests.
