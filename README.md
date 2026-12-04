@@ -7,12 +7,12 @@ Diagrams of how the parts connect are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 | Path | Content |
 |---|---|
-| `jobs.groovy` | Job DSL script that creates the three pipeline jobs |
+| `jobs.groovy` | Job DSL script that creates the four pipeline jobs |
 | `jenkins/` | Jenkins in Docker (image and compose file) |
 | `app/` | Flask app that lists the running containers, its test and Jenkinsfile |
 | `nginx/` | Nginx proxy that sets the source IP headers, and its Jenkinsfile |
 | `e2e/` | Pipeline that runs both containers and verifies a request |
-| `k8s/` | Kubernetes manifests, deploy script and load generators |
+| `k8s/` | Kubernetes manifests, deploy pipeline and script, load generators |
 
 ## Part 1: Jenkins
 
@@ -30,6 +30,8 @@ docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
 4. Create a freestyle job with this repository (branch `*/main`) and the build step
    *Process Job DSLs* on `jobs.groovy`. Run it once.
 5. Run `flask-app`, then `nginx-proxy`, then `integration-test`.
+
+The fourth job, `k8s-deploy`, needs the cluster and one more credential. See Part 2.
 
 `integration-test` publishes only Nginx, on `127.0.0.1:8085` of the Jenkins machine. It checks that the
 answer lists the containers and that Nginx overwrote a fake `X-Real-IP` header with the real source IP.
@@ -63,12 +65,38 @@ docker network rm web
 Requirements: `kubectl`, `helm`, and the cluster. Create it in Docker Desktop by enabling Kubernetes
 in the settings and choosing the **kind** cluster type (3 nodes were used here). Its context is `docker-desktop`.
 
+Deploy in one of two ways: with the `k8s-deploy` Jenkins job, or with a script.
+
+### Option A: from Jenkins
+
+The Jenkins image includes `kubectl` and `helm`. The job needs a kubeconfig that reaches the cluster from
+inside the Jenkins container. Create it outside the repository:
+
+```powershell
+$f = "$env:TEMP\jenkins-kubeconfig"
+kubectl config view --minify --flatten --raw --context docker-desktop | Out-File -Encoding ascii $f
+$port = ([uri](kubectl --kubeconfig $f config view -o jsonpath='{.clusters[0].cluster.server}')).Port
+$cluster = kubectl --kubeconfig $f config view -o jsonpath='{.clusters[0].name}'
+kubectl --kubeconfig $f config set-cluster $cluster --server="https://host.docker.internal:$port" --tls-server-name=localhost
+```
+
+Add it in Jenkins as a *Secret file* credential with ID `kubeconfig`, delete the local copy
+(`Remove-Item $f`), and run `k8s-deploy`.
+
+### Option B: with the script
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File k8s\deploy.ps1
 ```
 
-This installs metrics-server and KEDA, then deploys Flask, Nginx and a RabbitMQ cluster into the
+Either way installs metrics-server and KEDA, then deploys Flask, Nginx and a RabbitMQ cluster into the
 namespace `demo`.
+
+The services are internal to the cluster. To send a request through Nginx (see the 503 limit below):
+
+```powershell
+kubectl --context docker-desktop -n demo port-forward svc/nginx 8086:80
+```
 
 | Target | KEDA trigger | Pods |
 |---|---|---|
@@ -107,6 +135,8 @@ This is a local lab, not a production setup.
 
 - **Docker socket:** Jenkins and the Flask container mount `/var/run/docker.sock` and run as root. That
   gives full control of the host.
+- **The `kubeconfig` credential has full admin access** to the cluster. Production would use a service
+  account with limited permissions.
 - **Job DSL script security is off**, so anyone who can change `jobs.groovy` can run code in Jenkins.
 - **The app in Kubernetes answers 503 on `/`.** Pods there have no Docker engine to query, so the
   probes only check the TCP port.

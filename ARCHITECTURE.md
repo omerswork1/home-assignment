@@ -20,17 +20,23 @@ flowchart LR
         P1["flask-app<br/>build, test, push"]
         P2["nginx-proxy<br/>build, test, push"]
         P3["integration-test<br/>run, verify, clean up"]
+        P4["k8s-deploy<br/>deploy to Kubernetes"]
     end
+    K8S["Kubernetes cluster"]
 
     GH -->|"jobs.groovy"| SEED
     SEED -.->|creates| P1
     SEED -.->|creates| P2
     SEED -.->|creates| P3
+    SEED -.->|creates| P4
     GH -->|"code and Jenkinsfile"| P1
     GH -->|"code and Jenkinsfile"| P2
     P1 -->|flask-containers| HUB
     P2 -->|nginx-proxy| HUB
     HUB -->|"pull latest"| P3
+    GH -->|"k8s/ files"| P4
+    P4 -->|"kubectl and helm"| K8S
+    HUB -->|"pull images"| K8S
 ```
 
 Jenkins has no Docker engine of its own. It mounts the host's `/var/run/docker.sock`, so the images it
@@ -63,7 +69,9 @@ flowchart LR
 
 ## 3. Kubernetes and autoscaling
 
-Docker Desktop cluster (kind type, 3 nodes).
+Docker Desktop cluster (kind type, 3 nodes). The `k8s-deploy` job (or `k8s/deploy.ps1`) installs
+everything below. The job reaches the cluster at `host.docker.internal`, using a kubeconfig stored in
+Jenkins as a secret file.
 
 ```mermaid
 flowchart TB
@@ -108,6 +116,7 @@ flowchart TB
 | Application | `app/` |
 | Proxy | `nginx/` |
 | End-to-end test | `e2e/Jenkinsfile` |
-| Kubernetes | `k8s/` (`app.yaml`, `rabbitmq.yaml`, `keda.yaml`, `deploy.ps1`) |
+| Kubernetes | `k8s/` (`app.yaml`, `rabbitmq.yaml`, `keda.yaml`) |
+| Kubernetes deployment | `k8s/Jenkinsfile` (job `k8s-deploy`), `k8s/deploy.ps1` |
 
 Setup steps and known limits are in the [README](README.md).
