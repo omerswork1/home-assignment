@@ -1,0 +1,55 @@
+pipeline {
+    agent any
+    options { disableConcurrentBuilds() }
+    environment {
+        KUBECONFIG = credentials('kubeconfig')
+        K = 'kubectl --context docker-desktop -n demo'
+        HELM = 'helm --kube-context docker-desktop'
+    }
+    stages {
+        stage('Install KEDA and metrics-server') {
+            steps {
+                sh '''
+                    $HELM upgrade --install metrics-server metrics-server --repo https://kubernetes-sigs.github.io/metrics-server/ -n kube-system --set 'args={--kubelet-insecure-tls}' --wait --timeout 5m
+                    $HELM upgrade --install keda keda --repo https://kedacore.github.io/charts -n keda --create-namespace --wait --timeout 8m
+                '''
+            }
+        }
+        stage('Namespace and secret') {
+            steps {
+                // set +x keeps the password out of the console log
+                sh '''
+                    set +x
+                    kubectl --context docker-desktop create namespace demo --dry-run=client -o yaml | kubectl --context docker-desktop apply -f -
+                    if [ -z "$($K get secret rabbitmq --ignore-not-found -o name)" ]; then
+                        pass=$(tr -d - < /proc/sys/kernel/random/uuid)
+                        cookie=$(tr -d - < /proc/sys/kernel/random/uuid)
+                        $K create secret generic rabbitmq --from-literal=username=demo --from-literal=password=$pass --from-literal=cookie=$cookie --from-literal=uri=amqp://demo:$pass@rabbitmq.demo.svc.cluster.local:5672
+                    fi
+                '''
+            }
+        }
+        stage('RabbitMQ') {
+            steps {
+                sh '''
+                    $K apply -f k8s/rabbitmq.yaml
+                    $K rollout status statefulset/rabbitmq --timeout=6m
+                    $K exec rabbitmq-0 -- rabbitmqctl await_startup
+                    $K exec rabbitmq-0 -- sh -c 'rabbitmqadmin -u $RABBITMQ_DEFAULT_USER -p $RABBITMQ_DEFAULT_PASS declare queue --name tasks --type classic --durable true'
+                '''
+            }
+        }
+        stage('App and scaling rules') {
+            steps {
+                // restart so the pods pull the newest "latest" images
+                sh '''
+                    $K apply -f k8s/app.yaml -f k8s/keda.yaml
+                    $K rollout restart deployment/flask deployment/nginx
+                    $K rollout status deployment/flask --timeout=3m
+                    $K rollout status deployment/nginx --timeout=3m
+                    $K get pods,scaledobject
+                '''
+            }
+        }
+    }
+}
